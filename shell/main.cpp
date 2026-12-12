@@ -398,6 +398,7 @@ struct App {
 };
 static App *s_apps;
 static int s_app_count;
+static int s_app_cap; /* phase 1: s_apps holds this many (what was found + room), not always MAX_APPS (448 x 284 B = 124 KB) */
 /* ROMs from ux0:roms (XMB Settings > ROMs, off by default): system 3 entries
  * in Emulators, started in RetroArch (RETROVITA) with the core picked by the
  * ROM's folder or extension. Paths kept apart: s_rom_path[s_rom_of[app]] */
@@ -646,7 +647,7 @@ static void scan_dir(const char *base, int system, Scratch &sfo) {
     }
     SceIoDirent e;
     int added = 0;
-    while (s_app_count < MAX_APPS) {
+    while (s_app_count < s_app_cap) {
         sce_paf_memset(&e, 0, sizeof e);
         if (sceIoDread(d, &e) <= 0) break;
         if (!SCE_S_ISDIR(e.d_stat.st_mode) || sceClibStrnlen(e.d_name, 256) != 9) {
@@ -1168,7 +1169,7 @@ static int rom_core(const char *folder, const char *file) {
 static int s_rom_n;
 static int s_rom_off_skipped;
 static void add_rom(const char *dir, const char *folder, const char *file) {
-    if (s_rom_n >= MAX_ROMS || s_app_count >= MAX_APPS - 1) return;
+    if (s_rom_n >= MAX_ROMS || s_app_count >= s_app_cap - 1) return;
     int core = rom_core(folder, file);
     if (core < 0) return;
     s_rom_seen[core]++;
@@ -1297,7 +1298,7 @@ static int apps_cache_load(uint32_t key) {
     if (fd < 0) return 0;
     uint32_t hd[4] = {0, 0, 0, 0}; /* magic, App size, key, count */
     int ok = sceIoRead(fd, hd, sizeof hd) == (int)sizeof hd && hd[0] == APPS_CACHE_MAGIC && hd[1] == sizeof(App) && hd[2] == key &&
-             hd[3] > 0 && hd[3] <= MAX_APPS;
+             hd[3] > 0 && hd[3] <= (uint32_t)s_app_cap;
     if (ok) ok = sceIoRead(fd, s_apps, (int)(hd[3] * sizeof(App))) == (int)(hd[3] * sizeof(App));
     sceIoClose(fd);
     s_app_count = ok ? (int)hd[3] : 0;
@@ -1329,11 +1330,22 @@ static int apps_cache_drop(uint32_t key) {
     return 1;
 }
 static void scan_apps(void) {
-    if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
-    if (!s_apps) return;
-    s_app_count = 0;
     uint64_t t0 = now_us();
     s_ux0_dirs = count_dirs("ux0:app");
+    { /* phase 1: room for what is there (+16 for installs before the next rescan), not 448 */
+        static int vs0 = -1;
+        if (vs0 < 0) vs0 = count_dirs("vs0:app");
+        int cap = (s_ux0_dirs > 0 ? s_ux0_dirs : 0) + (vs0 > 0 ? vs0 : 32) + (s_roms_on ? MAX_ROMS : 0) + 1 + 16;
+        if (cap > MAX_APPS) cap = MAX_APPS;
+        if (!s_apps || cap > s_app_cap) {
+            if (s_apps) sce_paf_free(s_apps);
+            s_apps = (App *)sce_paf_malloc(sizeof(App) * cap);
+            s_app_cap = s_apps ? cap : 0;
+            xs_log("apps: room for %d (%d KB, was always %d KB for %d)", s_app_cap, (int)(sizeof(App) * cap) >> 10, (int)(sizeof(App) * MAX_APPS) >> 10, MAX_APPS);
+        }
+    }
+    if (!s_apps) return;
+    s_app_count = 0;
     uint32_t key = apps_key();
     int dropped = apps_cache_drop(key);
     s_drop_id[0] = 0;
@@ -1346,14 +1358,14 @@ static void scan_apps(void) {
         if (!sfo.p) return;
         scan_dir("ux0:app", 0, sfo);
         scan_dir("vs0:app", 1, sfo);
-        if (key && s_app_count < MAX_APPS) apps_cache_save(key);
+        if (key && s_app_count < s_app_cap) apps_cache_save(key);
         else key = 0;
         xs_log("apps: %d scanned from param.sfo, %d ms, saved to apps.bin", s_app_count, (int)((now_us() - t0) / 1000));
     }
     s_apps_key = key;
     if (s_roms_on) scan_roms();
-    if (s_app_count >= MAX_APPS) xs_log("apps: list full at %d, some apps not shown", MAX_APPS);
-    if (s_app_count < MAX_APPS) {
+    if (s_app_count >= s_app_cap) xs_log("apps: list full at %d, some apps not shown", s_app_cap);
+    if (s_app_count < s_app_cap) {
         /* our own entry in Settings: the XMB's settings */
         App *a = &s_apps[s_app_count++];
         sce_paf_memset(a, 0, sizeof *a);
