@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:", "apps:", "names.txt:"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:", "apps:", "names.txt:", "stack:", "mem:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -133,9 +133,11 @@ static int log_thread(SceSize, void *) {
     return 0;
 }
 
+static SceUID s_tid_log = -1, s_tid_pf = -1; /* phase 1: stack use line */
 static void start_log_thread(void) {
     char *a = (char *)sce_paf_malloc(LOG_RING), *b = (char *)sce_paf_malloc(LOG_RING);
     SceUID t = a && b ? sceKernelCreateThread("psp2xmb_log", log_thread, 0xA0, 0x2000, 0, 0, NULL) : -1;
+    s_tid_log = t;
     if (t < 0) {
         if (a) sce_paf_free(a);
         if (b) sce_paf_free(b);
@@ -1604,6 +1606,7 @@ static int pf_take(int app, const char *cache, uint8_t **buf, int *size, int tak
     }
     if (!s_pf_thread) {
         SceUID t = sceKernelCreateThread("psp2xmb_iconpf", pf_thread, 0xA0, 0x2000, 0, 0, NULL);
+        s_tid_pf = t;
         s_pf_thread = t >= 0 && sceKernelStartThread(t, 0, NULL) >= 0 ? 1 : -1;
         xs_log("icons: prefetch thread %s (0x%08X), icon files read off the UI thread", s_pf_thread > 0 ? "started" : "failed", t);
     }
@@ -5462,6 +5465,17 @@ extern "C" void xs_heap_sample(void) {
     int f = heap_free_kb();
     if (f >= 0 && f < s_heap_low) s_heap_low = f, s_heap_low_at = "a decode";
 }
+/* phase 1: each thread's stack, free bytes never touched (SceThreadMgr), once a
+ * session on the first trip away from home; the cache thread logs its own */
+extern "C" int sceKernelGetThreadStackFreeSize(SceUID thid);
+extern "C" int sfx_thread_id(void);
+static void stack_report(void) {
+    SceUID id[3] = {s_tid_log, s_tid_pf, (SceUID)sfx_thread_id()};
+    int kb[3] = {8, 8, 12}, fr[3];
+    for (int i = 0; i < 3; i++) fr[i] = id[i] >= 0 ? sceKernelGetThreadStackFreeSize(id[i]) : -1;
+    xs_log("stack: free of each stack - log %d of %d KB, icon prefetch %d of %d KB, sounds %d of %d KB (bytes: %d %d %d)", fr[0] >> 10, kb[0],
+           fr[1] >> 10, kb[1], fr[2] >> 10, kb[2], fr[0], fr[1], fr[2]);
+}
 static int s_mem_last[3];
 static void log_mem(const char *tag, int force) {
     Framework *fw = Framework::Instance();
@@ -5481,6 +5495,8 @@ static void log_mem(const char *tag, int force) {
     if (!moved) return;
     sceClibMemcpy(s_mem_last, v, sizeof v);
     if (v[0] >= 0 && v[0] < s_heap_low) s_heap_low = v[0], s_heap_low_at = tag;
+    static int stacks;
+    if (!stacks && !sceClibStrncmp(tag, "away", 4)) stacks = 1, stack_report();
     xs_log("mem %s: paf heap %d (lowest %d, at %s) | pool own %d shared %d KB", tag, v[0], s_heap_low, s_heap_low_at, v[1], v[2]);
     if (s_heap_low < 1536) xs_log("mem: warning, paf heap went down to %d KB (at %s)", s_heap_low, s_heap_low_at);
     s_heap_low = v[0], s_heap_low_at = tag; /* the next line reports the lowest since this one */
@@ -6513,6 +6529,7 @@ static int cache_thread(SceSize, void *) {
             sceKernelDelayThread(2000); /* stay out of the UI's way */
         }
     cache_done_save();
+    xs_log("stack: cache thread %d of 64 KB free after a full pass", sceKernelGetThreadStackFreeSize(0) >> 10);
     s_cache_done = 1;
     xs_log("cache thread: %d files checked (new icons: %d, circle-cropped)", made, s_icons_kept);
     xs_log("cards: %d new from LiveArea Start images, %d new from the app's icon on a dark card, %d failed (80x45 PNG, decoded in paf's heap, never the texture pool)",

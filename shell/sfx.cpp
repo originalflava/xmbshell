@@ -207,9 +207,12 @@ static int sfx_thread(SceSize, void *) {
     return 0;
 }
 
+static SceUID s_sfx_tid = -1;
 extern "C" void sfx_start(void) {
     if (s_sema >= 0) return;
     s_sema = sceKernelCreateSema("psp2xmb_sfx", 0, 0, 1, NULL);
     SceUID t = s_sema >= 0 ? sceKernelCreateThread("psp2xmb_sfx", sfx_thread, 0x40, 0x3000, 0, 0, NULL) /* 12 KB: the mixer keeps 3 KB of grains on the stack */ : -1;
     if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) xs_log("sfx: thread failed 0x%08X", t);
+    else s_sfx_tid = t;
 }
+extern "C" int sfx_thread_id(void) { return s_sfx_tid; } /* main.cpp: stack use line */
