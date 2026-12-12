@@ -11,7 +11,7 @@ set(CMAKE_C_EXTENSIONS ON)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 add_executable(psp2xmb boot.c main.cpp png.cpp wave.cpp sfx.cpp paf_wave_stub.S libc_shim.c)
-target_compile_options(psp2xmb PRIVATE -O2 -Wall -Wno-unused-parameter -fno-builtin -fshort-wchar
+target_compile_options(psp2xmb PRIVATE -Os -Wall -Wno-unused-parameter -fno-builtin -fshort-wchar
   "$<$<COMPILE_LANGUAGE:CXX>:-fno-rtti;-fno-exceptions;-Wno-sign-compare;-Wno-unused-function>"
   "-D__declspec(x)=")
 # -Tdata: data segment at a fixed address far past .text, so vita-elf-create always has room
