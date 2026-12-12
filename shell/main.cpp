@@ -5449,6 +5449,19 @@ static void log_pool_owners(int used_kb) {
  * every leave/return home (+2 s and +10 s later), and every 10 s on the XMB
  * when something moved by 32 KB or more. (System free memory was dropped:
  * in SceShell it is global, in 1 MiB steps, and goes negative.) */
+/* phase 1 (v0.2 audit): the lowest free paf heap, sampled at each decode and
+ * encode's peak (cache thread) and every mem line; test10 dipped to 1265 KB
+ * once and only a lucky mem line saw it */
+static volatile int s_heap_low = 1 << 30;
+static const char *volatile s_heap_low_at = "";
+static int heap_free_kb(void) {
+    memory::HeapAllocator *g = memory::GetGlobalHeapAllocator();
+    return g ? (int)(g->GetFreeSize() >> 10) : -1;
+}
+extern "C" void xs_heap_sample(void) {
+    int f = heap_free_kb();
+    if (f >= 0 && f < s_heap_low) s_heap_low = f, s_heap_low_at = "a decode";
+}
 static int s_mem_last[3];
 static void log_mem(const char *tag, int force) {
     Framework *fw = Framework::Instance();
@@ -5467,7 +5480,10 @@ static void log_mem(const char *tag, int force) {
     }
     if (!moved) return;
     sceClibMemcpy(s_mem_last, v, sizeof v);
-    xs_log("mem %s: paf heap %d | pool own %d shared %d KB", tag, v[0], v[1], v[2]);
+    if (v[0] >= 0 && v[0] < s_heap_low) s_heap_low = v[0], s_heap_low_at = tag;
+    xs_log("mem %s: paf heap %d (lowest %d, at %s) | pool own %d shared %d KB", tag, v[0], s_heap_low, s_heap_low_at, v[1], v[2]);
+    if (s_heap_low < 1536) xs_log("mem: warning, paf heap went down to %d KB (at %s)", s_heap_low, s_heap_low_at);
+    s_heap_low = v[0], s_heap_low_at = tag; /* the next line reports the lowest since this one */
     if (own) log_pool_owners(512 - v[1]);
 }
 static uint64_t s_mem_due[2]; /* +2 s and +10 s samples after a home change */

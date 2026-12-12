@@ -11,6 +11,8 @@
 
 #include "png.h"
 
+extern "C" void xs_heap_sample(void); /* main.cpp: paf heap low-water mark */
+
 using namespace paf;
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -121,6 +123,7 @@ uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, i
     uint8_t *z = (uint8_t *)sce_paf_malloc(idat_total);
     uint8_t *raw = (uint8_t *)sce_paf_malloc(raw_size);
     uint8_t *out = (uint8_t *)sce_paf_malloc(ow * oh * 4);
+    xs_heap_sample(); /* the decode's peak: file, packed data, every row and the pixels at once */
     if (!z || !raw || !out) goto fail;
     {
         int zp = 0;
@@ -384,6 +387,7 @@ int png_write_rgba(const char *path, const uint8_t *rgba, int w, int h) {
     int chunks = (zmax + IDAT_CHUNK - 1) / IDAT_CHUNK;
     int total = 8 + 25 + zmax + chunks * 12 + 12;
     uint8_t *f = (uint8_t *)sce_paf_malloc(total);
+    xs_heap_sample();
     if (!raw || !z || !f) {
         if (raw) sce_paf_free(raw);
         if (z) sce_paf_free(z);
