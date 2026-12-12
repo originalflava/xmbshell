@@ -1364,6 +1364,10 @@ static void scan_apps(void) {
     }
     s_apps_key = key;
     if (s_roms_on) scan_roms();
+    else if (s_rom_path) { /* phase 1: ROMs turned off - their paths (56 KB) go, no ROM entry is left to use them */
+        sce_paf_free(s_rom_path), s_rom_path = NULL, s_rom_n = 0;
+        xs_log("roms: off, %d KB of ROM paths freed", (ROM_PATH * MAX_ROMS) >> 10);
+    }
     if (s_app_count >= s_app_cap) xs_log("apps: list full at %d, some apps not shown", s_app_cap);
     if (s_app_count < s_app_cap) {
         /* our own entry in Settings: the XMB's settings */
